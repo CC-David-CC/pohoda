@@ -452,9 +452,11 @@ export function SettingsDialog({
         </div>
         <div className="about-row">
           <span className="chip chip-soft">{t("settings.about.version", { version: APP_VERSION })}</span>
-          <a className="link" href={REPO_URL} target="_blank" rel="noreferrer noopener">
-            {t("settings.about.github")}
-          </a>
+          {!embedded && (
+            <a className="link" href={REPO_URL} target="_blank" rel="noreferrer noopener">
+              {t("settings.about.github")}
+            </a>
+          )}
         </div>
       </section>
     </Modal>

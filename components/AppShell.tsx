@@ -303,9 +303,11 @@ function Shell() {
               </a>
             )}
             <span>{t("footer.local")}</span>
-            <a href={REPO_URL} target="_blank" rel="noreferrer noopener">
-              GitHub
-            </a>
+            {!runtime.embedded && (
+              <a href={REPO_URL} target="_blank" rel="noreferrer noopener">
+                GitHub
+              </a>
+            )}
           </div>
         </footer>
       </div>
