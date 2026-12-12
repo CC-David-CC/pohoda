@@ -4930,3 +4930,26 @@ input[type="search"]:focus {
   .managed-buttons .btn { min-height: 44px; padding-inline: 12px; }
   .place-menu { left: 50%; transform: translateX(-50%); }
 }
+
+/* Keep the current forecast identifiable in a narrow desktop window. */
+.place-menu {
+  max-height: min(50dvh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.place-menu .place-item {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .pohoda-root .topbar { column-gap: 6px; }
+  .pohoda-root .brand { padding-left: 0; }
+  .pohoda-root .brand-text { display: none; }
+  .pohoda-root .place-wrap { flex: 1; min-width: 0; }
+  .pohoda-root .place-pill { max-width: 100%; min-height: 44px; padding: 6px 8px; gap: 4px; }
+  .pohoda-root .place-pill .place-name { white-space: normal; overflow-wrap: anywhere; }
+  .pohoda-root .place-menu { width: min(280px, 75vw); min-width: 0; }
+  .pohoda-root .top-actions { gap: 2px; }
+  .pohoda-root .top-actions .icon-btn { width: 44px; height: 44px; }
+}

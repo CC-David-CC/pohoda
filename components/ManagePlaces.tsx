@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePrefs } from "@/lib/client/prefs";
 import { useAppRuntime } from "@/lib/client/runtime";
 import { editPlaces, PLACE_LIMIT, type ManagedPlaces, type PlaceEdit } from "@/lib/client/managed-places";
@@ -147,6 +147,25 @@ function Editor({ list, onClose, onSaved }: {
 export function SavedPlaces({ onSaved }: { onSaved: () => void }) {
   const { prefs, ready, t, locations, locationsUnavailable, reloadLocations, setPlace } = usePrefs();
   const [open, setOpen] = useState(false);
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = strip.current;
+    const current = list?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (!list || !current) return;
+    // Scroll only this row. Bringing a city into view must not move the forecast.
+    const reveal = () => {
+      const item = current.getBoundingClientRect();
+      const bounds = list.getBoundingClientRect();
+      if (item.left < bounds.left || item.right > bounds.right) {
+        list.scrollLeft += (item.left + item.right - bounds.left - bounds.right) / 2;
+      }
+    };
+    reveal();
+    const resize = new ResizeObserver(reveal);
+    resize.observe(list);
+    resize.observe(current);
+    return () => resize.disconnect();
+  }, [ready, locations, locationsUnavailable, prefs.place.id, prefs.places]);
   if (locationsUnavailable) {
     return <div className="banner banner-warn" role="alert">
       <span>{t("places.loadError")}</span>
@@ -160,7 +179,7 @@ export function SavedPlaces({ onSaved }: { onSaved: () => void }) {
         {t("places.manage")}
       </button>
       {prefs.places.length > 0 && (
-        <div className="saved-strip" role="group" aria-label={t("places.list")}>
+        <div ref={strip} className="saved-strip" role="group" aria-label={t("places.list")}>
           {prefs.places.map(place => {
             const home = locations.homeId === place.id;
             const label = placeLabel(place) + (home ? " · " + t("places.default") : "");

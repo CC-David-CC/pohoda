@@ -6,6 +6,10 @@ In **Weather**, choose **Manage places** to search, add, reorder or hide cities.
 
 Signed-in changes use the private `Weather Places.json` file in Files. Both apps check the account and the previous revision before writing. If a different window saved first, reload the list before editing again. The signed-in `list-weather-places` command accepts `{}` and returns the visible labels and the home label. It provides no separate coordinate or account fields. A saved label can include coordinates. A guest's changes last only in the open window.
 
+The highlighted city follows the forecast when you switch places or reopen the app. The header button shows the city, including in narrow WebOS windows. With focus on the city button, use **Down** to open the list, **Up** or **Down** to move, **Home** or **End** to jump, **Enter** to select and **Escape** to return without changing your forecast.
+
+The local browser test loaded 23 places with Sacramento at the end. It checked the current city, the selected button and keyboard navigation on Intel UHD 620 and SwiftShader at 320, 390 and 1366 CSS pixels.
+
 Local Chromium 141 tests on 12 December 2026 exercised the shared list on Intel UHD Graphics 620 and SwiftShader, including touch emulation and a desktop keyboard. Hardware graphics were optional for these controls. Physical phones and additional browsers still need testing. See [WebOS integration](WEBOS.md).
 
 <div align="center">

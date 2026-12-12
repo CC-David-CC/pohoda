@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PrefsProvider, usePrefs } from "@/lib/client/prefs";
 import { useWeather } from "@/lib/client/use-weather";
 import { useAppRuntime } from "@/lib/client/runtime";
@@ -31,6 +31,19 @@ function Shell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [placeOpen, setPlaceOpen] = useState(false);
   const [placesOpen, setPlacesOpen] = useState(false);
+  const placeToggle = useRef<HTMLButtonElement>(null);
+  const placeMenu = useRef<HTMLDivElement>(null);
+  const closePlaces = () => {
+    setPlacesOpen(false);
+    placeToggle.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (!placesOpen) return;
+    const menu = placeMenu.current;
+    const first = menu?.querySelector<HTMLButtonElement>(".is-active") ?? menu?.querySelector("button");
+    first?.focus({ preventScroll: true });
+    first?.scrollIntoView({ block: "nearest" });
+  }, [placesOpen]);
   const [toast, setToast] = useState<{ message: string; tone: "ok" | "error" } | null>(null);
 
   const providerName = useMemo(() => {
@@ -121,6 +134,16 @@ function Shell() {
             <button
               type="button"
               className="place-pill"
+              ref={placeToggle}
+              aria-haspopup="menu"
+              aria-description={placeLabel(data?.place ?? prefs.place)}
+              title={placeLabel(data?.place ?? prefs.place)}
+              onKeyDown={event => {
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setPlacesOpen(true);
+                }
+              }}
               onClick={() => setPlacesOpen((open) => !open)}
               disabled={!ready}
               aria-expanded={placesOpen}
@@ -143,9 +166,24 @@ function Shell() {
                   className="menu-backdrop"
                   aria-hidden="true"
                   tabIndex={-1}
-                  onClick={() => setPlacesOpen(false)}
+                  onClick={closePlaces}
                 />
-                <div className="place-menu" role="menu" aria-label={t("header.place")}>
+                <div className="place-menu" role="menu" ref={placeMenu} aria-label={t("header.place")}
+                  onKeyDown={event => {
+                    if (event.key === "Tab") {
+                      closePlaces();
+                      return;
+                    }
+                    if (!["Escape", "Home", "End", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.key === "Escape") return closePlaces();
+                    const items = Array.from(event.currentTarget.querySelectorAll("button"));
+                    const index = items.indexOf(event.target as HTMLButtonElement);
+                    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
+                      (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+                    items[next]?.focus();
+                  }}>
                   {prefs.places.map((place) => {
                     const active = place.id === (data?.place.id ?? prefs.place.id);
                     return (
@@ -153,10 +191,11 @@ function Shell() {
                         key={place.id}
                         type="button"
                         role="menuitem"
+                        aria-current={active ? "location" : undefined}
                         className={active ? "place-item is-active" : "place-item"}
                         onClick={() => {
                           onSelectPlace(place);
-                          setPlacesOpen(false);
+                          closePlaces();
                         }}
                       >
                         {placeLabel(place)}
@@ -168,7 +207,7 @@ function Shell() {
                     role="menuitem"
                     className="place-item place-more"
                     onClick={() => {
-                      setPlacesOpen(false);
+                      closePlaces();
                       setPlaceOpen(true);
                     }}
                   >

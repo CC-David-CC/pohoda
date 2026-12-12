@@ -195,6 +195,31 @@ def run(browser, adapter, width, capture, renderer):
         page.keyboard.press("Escape")
         expect(page.get_by_role("dialog")).to_have_count(0)
         assert page.evaluate("state.writes===2")
+        pill = page.locator(".place-pill")
+        pill.press("ArrowDown")
+        menu = page.get_by_role("menu")
+        expect(menu).to_be_visible()
+        page.keyboard.press("End")
+        expect(menu.get_by_role("menuitem").last).to_be_focused()
+        expect(menu.get_by_role("menuitem").last).to_be_in_viewport(ratio=1)
+        page.keyboard.press("Home")
+        expect(menu.get_by_role("menuitem").first).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(pill).to_be_focused()
+        expect(menu).to_have_count(0)
+        page.evaluate("""() => {
+          state.saved={schema:"webos-weather-places/1",
+            places:[...Array.from({length:22},(_,i)=>({name:"Place "+i,id:"p"+i,lat:5,lon:i})),
+              {name:"Sacramento",id:"sac",lat:38.58,lon:-121.49,admin1:"CA",country:"United States"}],
+            homeId:"sac",hiddenIds:[]};
+          start();
+        }""")
+        current("Sacramento")
+        expect(page.locator(".saved-strip [aria-pressed=true]")).to_be_in_viewport(ratio=1)
+        expect(pill).to_have_attribute("title", "Sacramento, CA, United States")
+        assert pill.locator(".place-name").evaluate("x=>x.scrollWidth<=x.clientWidth")
+        assert page.locator(".topbar").evaluate("x=>x.scrollWidth<=x.clientWidth")
+        shot("current-city")
         page.evaluate("localStorage.clear();start('guest')")
         current("Atlanta")
         manage()
@@ -241,7 +266,7 @@ if __name__ == "__main__":
                  if args.renderer == "gpu" else ["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
         browser = pw.chromium.launch(channel="chromium", args=flags)
         try:
-            for size in (390,1366):
+            for size in (390,320,1366):
                 run(browser, args.adapter.resolve(), size, args.capture, args.renderer)
         finally:
             browser.close()
