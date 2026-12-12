@@ -12,6 +12,7 @@ import { formatFullDate, formatTime } from "@/lib/time";
 import type { TabId } from "@/lib/types";
 import { PROVIDER_MAP } from "@/lib/weather/providers";
 import { OfficialAlerts } from "./WeatherAlert";
+import { SavedPlaces } from "./ManagePlaces";
 import { PlaceDialog } from "./PlaceDialog";
 import { SettingsDialog } from "./SettingsDialog";
 import { Toast } from "./Toast";
@@ -83,9 +84,8 @@ function Shell() {
     (place: Parameters<typeof setPlace>[0]) => {
       setPlace(place);
       setPlaceOpen(false);
-      setToast({ message: t("refresh.done"), tone: "ok" });
     },
-    [setPlace, t],
+    [setPlace],
   );
 
   const sceneKind = data?.current.kind ?? "unknown";
@@ -122,6 +122,7 @@ function Shell() {
               type="button"
               className="place-pill"
               onClick={() => setPlacesOpen((open) => !open)}
+              disabled={!ready}
               aria-expanded={placesOpen}
               aria-label={t("header.place")}
             >
@@ -213,6 +214,7 @@ function Shell() {
               type="button"
               className="icon-btn"
               onClick={() => setSettingsOpen(true)}
+              disabled={!ready}
               aria-label={t("header.settings")}
               title={t("header.settings")}
             >
@@ -225,6 +227,9 @@ function Shell() {
         </header>
 
         <main className="content">
+          {runtime.locationStore !== undefined && (
+            <SavedPlaces onSaved={() => setToast({ message: t("places.saved"), tone: "ok" })} />
+          )}
           {stale ? (
             <div className="banner banner-warn" role="status">
               <span>{t("hero.stale")}</span>
@@ -293,7 +298,7 @@ function Shell() {
                 ? t("footer.updated", {
                     time: formatTime(data.fetchedAt, data.timezone, prefs.locale),
                   })
-                : t("footer.local")}
+                : t("app.tagline")}
             </span>
           </div>
           <div className="footer-links">
@@ -302,7 +307,7 @@ function Shell() {
                 MET Norway · CC BY 4.0 · normalized forecast
               </a>
             )}
-            <span>{t("footer.local")}</span>
+            <span>{t(runtime.locationStore === undefined ? "footer.local" : runtime.locationStore ? "places.account" : "places.temporary")}</span>
             {!runtime.embedded && (
               <a href={REPO_URL} target="_blank" rel="noreferrer noopener">
                 GitHub

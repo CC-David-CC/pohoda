@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { legacyPlaces, startupPlace, visiblePlaces, type ManagedPlaces } from "./managed-places";
 import { useAppRuntime } from "@/lib/client/runtime";
 import { detectLocale, isLocale, translate, type MessageKey, type MessageVars } from "@/lib/i18n";
 import { ATLANTA_PLACE, FALLBACK_PLACE, WEBOS_DEFAULT_PLACES, guessPlace, samePlace } from "@/lib/places";
@@ -120,7 +121,6 @@ function normalize(input: unknown, fallback: Prefs): Prefs {
     ? raw.places
         .map(validPlace)
         .filter((item): item is Place => Boolean(item))
-        .slice(0, 8)
     : fallback.places;
 
   const keys: Partial<Record<ProviderId, string>> = {};
@@ -160,6 +160,10 @@ function normalize(input: unknown, fallback: Prefs): Prefs {
 interface PrefsContextValue {
   prefs: Prefs;
   ready: boolean;
+  locations: ManagedPlaces | null;
+  locationsUnavailable: boolean;
+  reloadLocations: () => void;
+  saveLocations: (draft: ManagedPlaces) => Promise<void>;
   theme: string;
   iconPack: IconPack;
   update: (patch: Partial<Prefs>) => void;
@@ -175,8 +179,13 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   const runtime = useAppRuntime();
   const [prefs, setPrefs] = useState<Prefs>(() => basePrefs(runtime.embedded));
   const [ready, setReady] = useState(false);
-  const latest = useRef(prefs);
-  latest.current = prefs;
+  const [locations, setLocations] = useState<ManagedPlaces | null>(null);
+  const [locationsUnavailable, setLocationsUnavailable] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const pendingSave = useRef(false);
+  const reloadLocations = useCallback(() => setLoadAttempt(n => n + 1), []);
+  const desktop = runtime.locationStore !== undefined;
+  const browserPrefs = useRef<Prefs | null>(null);
 
   useEffect(() => {
     let stored: unknown = null;
@@ -194,17 +203,53 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
       motion: initialMotion(),
     };
     const next = normalize({ ...asRecord(stored), ...runtime.initialPrefs }, fallback);
-    setPrefs(next);
-    applyStyle(next.style as StyleId, runtime.themeRoot ?? undefined);
-    applyFont(next.font as Parameters<typeof applyFont>[0], runtime.themeRoot ?? undefined);
-    applyTheme(next.theme as ThemeId, runtime.themeRoot ?? undefined);
-    setReady(true);
-  }, [runtime]);
+    let active = true;
+    setReady(false);
+    setLocationsUnavailable(false);
+    const initialize = async () => {
+      let selected = next;
+      if (desktop) {
+        let list: ManagedPlaces;
+        try {
+          const saved = await runtime.locationStore?.load();
+          if (!active || runtime.signal?.aborted) return;
+          list = saved ?? legacyPlaces(next.place, next.places);
+          selected = { ...next, place: startupPlace(list), places: visiblePlaces(list) };
+          setLocations(list);
+        } catch {
+          if (!active || runtime.signal?.aborted) return;
+          // Browsing still works. Never overwrite an account list we couldn't read.
+          setLocationsUnavailable(true);
+          setLocations(null);
+        }
+      }
+      browserPrefs.current = selected;
+      setPrefs(selected);
+      setReady(true);
+    };
+    void initialize();
+    return () => { active = false; };
+  }, [runtime, desktop, loadAttempt]);
 
   useEffect(() => {
     if (!ready) return;
     try {
-      if (runtime.storageKey) localStorage.setItem(runtime.storageKey, JSON.stringify(prefs));
+      if (runtime.storageKey) {
+        if (!desktop) {
+          localStorage.setItem(runtime.storageKey, JSON.stringify(prefs));
+        } else {
+          // Keep local appearance settings separate from account locations.
+          // Never copy a visited or downloaded location back into legacy storage.
+          const previous = browserPrefs.current;
+          if (previous && Object.keys(prefs).some(key =>
+              key !== "place" && key !== "places" && prefs[key as keyof Prefs] !== previous[key as keyof Prefs])) {
+            const legacy = asRecord(JSON.parse(localStorage.getItem(runtime.storageKey) ?? "{}"));
+            const { place, places, ...appearance } = prefs;
+            localStorage.setItem(runtime.storageKey, JSON.stringify({ ...legacy, ...appearance }));
+          }
+          browserPrefs.current = prefs;
+        }
+      }
     } catch {
       // Storage can be full or blocked; the app still works in memory.
     }
@@ -214,41 +259,62 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     if (typeof document !== "undefined") {
       (runtime.themeRoot ?? document.documentElement).lang = prefs.locale;
     }
-  }, [prefs, ready, runtime]);
+  }, [prefs, ready, runtime, desktop]);
 
   const update = useCallback((patch: Partial<Prefs>) => {
     setPrefs((current) => ({ ...current, ...patch }));
   }, []);
 
   const addRecentPlace = useCallback((place: Place) => {
+    if (desktop) return;
     setPrefs((current) => ({
       ...current,
       places: [place, ...current.places.filter((item) => !samePlace(item, place))].slice(0, 6),
     }));
-  }, []);
+  }, [desktop]);
 
   const setPlace = useCallback((place: Place) => {
-    setPrefs((current) => ({
+    setPrefs((current) => desktop ? { ...current, place } : ({
       ...current,
       place,
       places: [place, ...current.places.filter((item) => !samePlace(item, place))].slice(0, 6),
     }));
-  }, []);
+  }, [desktop]);
+
+  const saveLocations = useCallback(async (draft: ManagedPlaces) => {
+    if (!locations || !ready || locationsUnavailable || pendingSave.current || runtime.signal?.aborted) {
+      throw Error("Location list unavailable");
+    }
+    pendingSave.current = true;
+    try {
+      await runtime.locationStore?.save(draft);
+      if (runtime.signal?.aborted) return;
+      setLocations(draft);
+      setPrefs(current => ({
+        ...current,
+        places: visiblePlaces(draft),
+        place: draft.homeId && draft.homeId !== locations.homeId ? startupPlace(draft) : current.place,
+      }));
+    } finally {
+      pendingSave.current = false;
+    }
+  }, [locations, locationsUnavailable, ready, runtime]);
 
   const reset = useCallback(() => {
-    setPrefs({
+    setPrefs(current => ({
       ...basePrefs(runtime.embedded),
       locale: detectLocale(),
       theme: detectTheme(),
       place: runtime.embedded ? ATLANTA_PLACE : guessPlace(),
       motion: initialMotion(),
-    });
-  }, [runtime.embedded]);
+      ...(desktop ? { place: current.place, places: current.places } : {}),
+    }));
+  }, [runtime.embedded, desktop]);
 
   const value = useMemo<PrefsContextValue>(() => {
     return {
       prefs,
-      ready,
+      ready, locations, locationsUnavailable, reloadLocations, saveLocations,
       theme: prefs.theme as ThemeId,
       iconPack: prefs.iconPack as IconPack,
       update,
@@ -257,7 +323,7 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
       reset,
       t: (key, vars) => translate(prefs.locale, key, vars),
     };
-  }, [prefs, ready, update, setPlace, addRecentPlace, reset]);
+  }, [prefs, ready, update, setPlace, addRecentPlace, reset, locations, locationsUnavailable, reloadLocations, saveLocations]);
 
   return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>;
 }

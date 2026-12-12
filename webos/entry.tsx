@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { AppShell } from "../components/AppShell";
 import { createHttpServices, RuntimeProvider, type AppRuntime, type WeatherServices } from "../lib/client/runtime";
 import type { Prefs } from "../lib/types";
+import { createLocationStore } from "./locations";
 import css from "pohoda:styles";
 
 export type { WeatherServices } from "../lib/client/runtime";
@@ -57,6 +58,9 @@ export function createApp(options: AppOptions = {}) {
     element.setAttribute("aria-label", "Pohoda Weather");
     // The app owns only this element. It never clears, themes, or resizes its host.
     element.style.cssText = "display:block;position:relative;width:100%;height:100%;min-width:0;min-height:0;isolation:isolate;overflow:hidden;";
+    // The desktop caption occupies part of the window. A full-height content
+    // area puts the bottom of Save and Cancel outside the visible phone window.
+    if (desktop) element.style.height = "calc(100% - var(--title-height, 0px))";
     const shadow = element.attachShadow({ mode: "open" });
     const style = doc.createElement("style");
     style.textContent = css;
@@ -82,6 +86,7 @@ export function createApp(options: AppOptions = {}) {
     const preferenceKey = options.storageKey === undefined ? "pohoda.webos.prefs.v1" : options.storageKey;
     const runtime: AppRuntime = {
       embedded: true, themeRoot, scrollElement, portalRoot, services,
+      locationStore: desktop ? (owner ? createLocationStore(desktop) : null) : undefined,
       storageKey: desktop ? (owner && preferenceKey ? preferenceKey + "." + owner : null) : preferenceKey,
       initialPrefs: options.initialPrefs, signal: lifetime.signal, onTitle: options.onTitle,
     };

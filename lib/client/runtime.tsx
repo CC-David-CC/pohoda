@@ -4,6 +4,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { HistoryYear } from "@/lib/history";
 import type { Place, Prefs, WeatherSnapshot } from "@/lib/types";
 import { PREFS_STORAGE_KEY } from "./storage";
+import type { LocationStore } from "./managed-places";
 import { FORECAST_DAYS } from "@/lib/config";
 
 /** The UI consumes normalized data; provider selection and caching belong to its host. */
@@ -82,6 +83,8 @@ export interface AppRuntime {
   services: WeatherServices;
   /** null means preferences stay in memory for this instance. */
   storageKey: string | null;
+  /** Desktop guests edit a temporary list. Standalone embeds omit this field. */
+  locationStore?: LocationStore | null;
   initialPrefs?: Partial<Prefs>;
   signal?: AbortSignal;
   onTitle?: (title: string) => void;

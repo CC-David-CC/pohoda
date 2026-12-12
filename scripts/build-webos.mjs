@@ -16,7 +16,8 @@ await mkdir(out, { recursive: true });
 const upstream = (await Promise.all(['app/globals.css', 'app/weather.css'].map(name => readFile(path(name), 'utf8')))).join('\n');
 const css = upstream
   .replace(/:root\b|\bhtml\b/g, '.pohoda-root')
-  .replace(/\bbody\b(?=\s*\{)/g, '.pohoda-scroll')
+  // Match the body element without rewriting .modal-body, .wind-body or .history-body.
+  .replace(/(^|\s)body(?=\s*\{)/gm, '$1.pohoda-scroll')
   .replace(/@media\s*\((min|max)-width:\s*([^)]+)\)/g, '@container pohoda ($1-width: $2)')
   .replace(/(\d*\.?\d+)d?vh\b/g, '$1cqh')
   .replace(/(\d*\.?\d+)vw\b/g, '$1cqw')

@@ -13,6 +13,7 @@ interface ModalProps {
   children: ReactNode;
   footer?: ReactNode;
   size?: "md" | "lg";
+  busy?: boolean;
 }
 
 export function Modal({
@@ -24,11 +25,12 @@ export function Modal({
   children,
   footer,
   size = "md",
+  busy = false,
 }: ModalProps) {
   const runtime = useAppRuntime();
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
-  close.current = onClose;
+  close.current = busy ? () => {} : onClose;
   const restore = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -42,7 +44,9 @@ export function Modal({
     const previousInert = scroll.inert;
     scroll.style.overflow = "hidden";
     if (runtime.embedded) scroll.inert = true;
-    const timer = window.setTimeout(() => panel.current?.focus(), 30);
+    const timer = window.setTimeout(() => {
+      if (!dialog.contains(focusRoot.activeElement)) dialog.focus();
+    }, 30);
 
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -53,7 +57,7 @@ export function Modal({
       }
       if (event.key !== "Tab" || !panel.current) return;
       const focusable = panel.current.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        'a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, [tabindex]:not([tabindex="-1"])',
       );
       if (focusable.length === 0) { event.preventDefault(); return; }
       const first = focusable[0];
@@ -82,7 +86,7 @@ export function Modal({
 
   return createPortal(
     <div className="modal-layer">
-      <div className="modal-backdrop" onClick={onClose} />
+      <div className="modal-backdrop" onClick={() => close.current()} />
       <div
         className={`modal modal-${size}`}
         role="dialog"
@@ -96,7 +100,7 @@ export function Modal({
             <h2>{title}</h2>
             {description ? <p>{description}</p> : null}
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label={closeLabel}>
+          <button type="button" className="icon-btn" disabled={busy} onClick={onClose} aria-label={closeLabel}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 6l12 12M18 6 6 18" />
             </svg>

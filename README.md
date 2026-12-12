@@ -1,5 +1,13 @@
 > **WebOS adaptation:** import `mount` from `app.mjs`. Prebuilt native module, lifecycle, API integration, and standalone demo instructions are in [WEBOS.md](WEBOS.md).
 
+## Personal places in WebOS
+
+In **Weather**, choose **Manage places** to search, add, reorder or hide cities. Choose **Default** and **Save to account** to change where both apps start. **Cancel** discards the draft. In **Weather Maps**, open **Saved places** and choose **Set as Home** to change the same default. Visiting a city leaves Home unchanged. Reopen the other app to load changes.
+
+Signed-in changes use the private `Weather Places.json` file in Files. Both apps check the account and the previous revision before writing. If a different window saved first, reload the list before editing again. The signed-in `list-weather-places` command accepts `{}` and returns the visible labels and the home label. It provides no separate coordinate or account fields. A saved label can include coordinates. A guest's changes last only in the open window.
+
+Local Chromium 141 tests on 12 December 2026 exercised the shared list on Intel UHD Graphics 620 and SwiftShader, including touch emulation and a desktop keyboard. Hardware graphics were optional for these controls. Physical phones and additional browsers still need testing. See [WebOS integration](WEBOS.md).
+
 <div align="center">
 
 # ☀️ Pohoda
