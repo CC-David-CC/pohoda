@@ -18,13 +18,14 @@ interface GeoPlace extends Place {
   population?: number;
 }
 
-export function PlaceSearch({ onSelect, children, actionLabel }: {
+export function PlaceSearch({ onSelect, children, actionLabel, onLocated }: {
+  onLocated?: () => void;
   onSelect: (place: Place) => void;
   children: ReactNode;
   actionLabel?: string;
 }) {
   const runtime = useAppRuntime();
-  const { prefs, t } = usePrefs();
+  const { prefs, t, followDevice } = usePrefs();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<GeoPlace[]>([]);
   const [searching, setSearching] = useState(false);
@@ -73,43 +74,19 @@ export function PlaceSearch({ onSelect, children, actionLabel }: {
   }, [query, prefs.locale, t, runtime]);
 
   const locate = () => {
-    if (!navigator.geolocation) {
-      setError(t("error.geoUnsupported"));
-      return;
-    }
-    if (runtime.signal?.aborted) return;
+    if (!onLocated || runtime.signal?.aborted) return;
     cancelLocation();
     const controller = new AbortController();
     locationController.current = controller;
-    const signal = runtime.signal
-      ? AbortSignal.any([controller.signal, runtime.signal]) : controller.signal;
     setLocating(true);
     setError(null);
-    // getCurrentPosition has no cancellation API. Ignore callbacks after close/disposal.
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        if (signal.aborted) return;
-        const lat = Math.round(position.coords.latitude * 100) / 100;
-        const lon = Math.round(position.coords.longitude * 100) / 100;
-        let place: Place = {
-          id: `geo:${lat},${lon}`, name: t("place.myLocation"), lat, lon,
-        };
-        try {
-          const result = await runtime.services.reverse(lat, lon, prefs.locale, signal);
-          if (result) place = { ...result, id: `geo:${lat},${lon}`, lat, lon };
-        } catch { /* Coordinates remain enough to request the forecast. */ }
-        if (signal.aborted) return;
-        setLocating(false);
-        select(place);
-      },
-      (geoError) => {
-        if (signal.aborted) return;
-        setLocating(false);
-        setError(geoError.code === geoError.PERMISSION_DENIED
-          ? t("error.geoDenied") : t("error.geoUnavailable"));
-      },
-      { timeout: 12_000, maximumAge: 300_000, enableHighAccuracy: false },
-    );
+    followDevice(controller.signal, () => {
+      setLocating(false);
+      onLocated();
+    }, denied => {
+      setLocating(false);
+      setError(t(denied ? "error.geoDenied" : "error.geoUnavailable"));
+    });
   };
 
   function select(place: Place) {
@@ -159,14 +136,14 @@ export function PlaceSearch({ onSelect, children, actionLabel }: {
         ) : null}
       </div>
 
-      <button type="button" className="locate-btn" onClick={locate} disabled={locating}>
+      {onLocated && <button type="button" className="locate-btn" onClick={locate} disabled={locating}>
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="12" r="3.2" />
           <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
           <circle cx="12" cy="12" r="8" />
         </svg>
         {locating ? t("place.locating") : t("place.useLocation")}
-      </button>
+      </button>}
 
       {error ? <p className="form-error" role="alert">{error}</p> : null}
 
@@ -214,7 +191,7 @@ export function PlaceDialog({ open, onClose, onSelect }: PlaceDialogProps) {
   const { prefs, t } = usePrefs();
   return (
     <Modal open={open} onClose={onClose} title={t("place.title")} closeLabel={t("common.close")}>
-      <PlaceSearch onSelect={onSelect}>
+      <PlaceSearch onSelect={onSelect} onLocated={onClose}>
         {prefs.places.length > 0 ? (
           <div className="place-section">
             <h4>{t(runtime.locationStore === undefined ? "place.recent" : "places.list")}</h4>

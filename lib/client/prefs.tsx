@@ -160,6 +160,7 @@ function normalize(input: unknown, fallback: Prefs): Prefs {
 interface PrefsContextValue {
   prefs: Prefs;
   ready: boolean;
+  awaitingPlace: boolean;
   locations: ManagedPlaces | null;
   locationsUnavailable: boolean;
   reloadLocations: () => void;
@@ -168,6 +169,8 @@ interface PrefsContextValue {
   iconPack: IconPack;
   update: (patch: Partial<Prefs>) => void;
   setPlace: (place: Place) => void;
+  followDevice: (pending: AbortSignal, located: () => void, failed: (denied:boolean) => void) => void;
+  stopFollowing: () => void;
   addRecentPlace: (place: Place) => void;
   reset: () => void;
   t: (key: MessageKey, vars?: MessageVars) => string;
@@ -178,11 +181,65 @@ const PrefsContext = createContext<PrefsContextValue | null>(null);
 export function PrefsProvider({ children }: { children: ReactNode }) {
   const runtime = useAppRuntime();
   const [prefs, setPrefs] = useState<Prefs>(() => basePrefs(runtime.embedded));
+  const [awaitingPlace, setAwaitingPlace] = useState(!!runtime.assistantForecast);
   const [ready, setReady] = useState(false);
   const [locations, setLocations] = useState<ManagedPlaces | null>(null);
   const [locationsUnavailable, setLocationsUnavailable] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const pendingSave = useRef(false);
+  // The temporary device view never enters preferences, recents or Weather Places.
+  const [device, setDevice] = useState<Place | null>(null);
+  const tracking = useRef<AbortController | null>(null);
+  const stopFollowing = useCallback(() => {
+    tracking.current?.abort();
+    tracking.current = null;
+    setDevice(null);
+  }, []);
+  useEffect(() => () => tracking.current?.abort(), []);
+  const followDevice = useCallback<PrefsContextValue["followDevice"]>((pending, located, failed) => {
+    stopFollowing();
+    const control = new AbortController();
+    tracking.current = control;
+    const signal = runtime.signal ? AbortSignal.any([control.signal,runtime.signal]) : control.signal;
+    const cancel = () => control.abort();
+    pending.addEventListener("abort", cancel, {once:true, signal});
+    let first = true;
+    let timer: number | undefined;
+    let due = 0;
+    let latest: {lat: number; lon: number};
+    let shown: typeof latest | undefined;
+    signal.addEventListener("abort", () => window.clearTimeout(timer), {once:true});
+    const fix = ({latitude,longitude}: {latitude:number;longitude:number}) => {
+      if (signal.aborted) return;
+      const lat = Math.round(latitude * 100) / 100;
+      const lon = Math.round(longitude * 100) / 100;
+      // Display the first cell next tick. Refinements update a single pending
+      // value without moving its deadline, even under a continuous stream.
+      latest = {lat, lon};
+      if (timer !== undefined || (shown?.lat === lat && shown.lon === lon)) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (signal.aborted || (shown?.lat === latest.lat && shown.lon === latest.lon)) return;
+        shown = latest;
+        due = performance.now() + 1200;
+        setDevice({id:"device",name:translate(prefs.locale,"place.myLocation"),...shown});
+        if (first) {
+          first = false;
+          pending.removeEventListener("abort", cancel);
+          located();
+        }
+      }, Math.max(0, due - performance.now()));
+    };
+    const error = (reason:{code?:number}) => {
+      if (signal.aborted) return;
+      stopFollowing();
+      if (first) failed(reason.code === 1);
+    };
+    if (runtime.location) runtime.location.watch(fix,error,{signal});
+    else if (navigator.geolocation) navigator.geolocation.getCurrentPosition(
+      position => fix(position.coords), error, {enableHighAccuracy:true,timeout:12000,maximumAge:0});
+    else error({});
+  }, [runtime, prefs.locale, stopFollowing]);
   const reloadLocations = useCallback(() => setLoadAttempt(n => n + 1), []);
   const desktop = runtime.locationStore !== undefined;
   const browserPrefs = useRef<Prefs | null>(null);
@@ -274,12 +331,14 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   }, [desktop]);
 
   const setPlace = useCallback((place: Place) => {
+    stopFollowing();
+    setAwaitingPlace(false);
     setPrefs((current) => desktop ? { ...current, place } : ({
       ...current,
       place,
       places: [place, ...current.places.filter((item) => !samePlace(item, place))].slice(0, 6),
     }));
-  }, [desktop]);
+  }, [desktop, stopFollowing]);
 
   const saveLocations = useCallback(async (draft: ManagedPlaces) => {
     if (!locations || !ready || locationsUnavailable || pendingSave.current || runtime.signal?.aborted) {
@@ -289,6 +348,8 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     try {
       await runtime.locationStore?.save(draft);
       if (runtime.signal?.aborted) return;
+      if (draft.homeId !== locations.homeId) stopFollowing();
+      if (draft.homeId && draft.homeId !== locations.homeId) setAwaitingPlace(false);
       setLocations(draft);
       setPrefs(current => ({
         ...current,
@@ -298,7 +359,7 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     } finally {
       pendingSave.current = false;
     }
-  }, [locations, locationsUnavailable, ready, runtime]);
+  }, [locations, locationsUnavailable, ready, runtime, stopFollowing]);
 
   const reset = useCallback(() => {
     setPrefs(current => ({
@@ -313,8 +374,8 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<PrefsContextValue>(() => {
     return {
-      prefs,
-      ready, locations, locationsUnavailable, reloadLocations, saveLocations,
+      prefs: device ? {...prefs, place:device} : prefs, followDevice, stopFollowing,
+      awaitingPlace: awaitingPlace && !device, ready, locations, locationsUnavailable, reloadLocations, saveLocations,
       theme: prefs.theme as ThemeId,
       iconPack: prefs.iconPack as IconPack,
       update,
@@ -323,7 +384,7 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
       reset,
       t: (key, vars) => translate(prefs.locale, key, vars),
     };
-  }, [prefs, ready, update, setPlace, addRecentPlace, reset, locations, locationsUnavailable, reloadLocations, saveLocations]);
+  }, [prefs, device, awaitingPlace, followDevice, stopFollowing, ready, update, setPlace, addRecentPlace, reset, locations, locationsUnavailable, reloadLocations, saveLocations]);
 
   return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>;
 }

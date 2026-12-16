@@ -87,7 +87,13 @@ export interface AppRuntime {
   locationStore?: LocationStore | null;
   initialPrefs?: Partial<Prefs>;
   signal?: AbortSignal;
+  assistantForecast?: boolean;
   onTitle?: (title: string) => void;
+  commands?: import("./forecast-command").ForecastCommands;
+  location?: {
+    watch(fix: (position: {latitude:number;longitude:number;accuracy:number}) => void,
+          error: (reason: {code?: number}) => void, options: {signal:AbortSignal}): void;
+  };
 }
 
 const standalone: AppRuntime = {

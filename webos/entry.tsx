@@ -10,7 +10,10 @@ export type { WeatherServices } from "../lib/client/runtime";
 export { createHttpServices } from "../lib/client/runtime";
 
 interface DesktopHost {
-  w: object;
+  w: {recordContext?: {assistantForecast?: boolean}};
+  commands?: AppRuntime["commands"];
+  location?: AppRuntime["location"];
+  setTitle?: (value: string) => void;
   signal: AbortSignal;
   storage?: { signedInSubject?: () => string | null };
 }
@@ -88,7 +91,9 @@ export function createApp(options: AppOptions = {}) {
       embedded: true, themeRoot, scrollElement, portalRoot, services,
       locationStore: desktop ? (owner ? createLocationStore(desktop) : null) : undefined,
       storageKey: desktop ? (owner && preferenceKey ? preferenceKey + "." + owner : null) : preferenceKey,
-      initialPrefs: options.initialPrefs, signal: lifetime.signal, onTitle: options.onTitle,
+      initialPrefs: options.initialPrefs, signal: lifetime.signal, onTitle: options.onTitle ?? desktop?.setTitle,
+      assistantForecast: desktop?.w.recordContext?.assistantForecast === true,
+      commands: desktop?.commands, location: desktop?.location,
     };
     const root = createRoot(container, { identifierPrefix: `pohoda-${++instance}-` });
     root.render(

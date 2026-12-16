@@ -5,6 +5,10 @@ import { REFRESH_MS } from "@/lib/config";
 import type { Prefs, WeatherSnapshot } from "@/lib/types";
 import { useAppRuntime } from "./runtime";
 
+// A forecast selected through the command uses the same state transition as a click.
+// Consume its already checked response once, without a second network lookup.
+export const previews = new WeakMap<Prefs["place"],WeatherSnapshot>();
+
 interface WeatherState {
   data: WeatherSnapshot | null;
   error: string | null;
@@ -45,7 +49,9 @@ export function useWeather(prefs: Prefs, ready: boolean) {
         error: silent ? current.error : null,
       }));
       try {
-        const data = await runtime.services.weather(requestPrefs, signal);
+        const preview = previews.get(requestPrefs.place);
+        previews.delete(requestPrefs.place);
+        const data = preview ?? await runtime.services.weather(requestPrefs, signal);
         if (signal.aborted || controller.current !== next) return;
         if (!data || !data.current || !Array.isArray(data.daily) || !Array.isArray(data.hourly)) {
           throw new Error("provider_error");

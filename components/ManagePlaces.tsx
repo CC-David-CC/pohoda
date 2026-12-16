@@ -97,7 +97,7 @@ function Editor({ list, onClose, onSaved }: {
       }>
       <fieldset className="managed-editor" disabled={saving || conflict}>
         <PlaceSearch actionLabel={t("places.add")} onSelect={add}>
-          {!hasCurrent && !full && (
+          {current.id !== "device" && !hasCurrent && !full && (
             <button type="button" className="btn btn-ghost managed-current" onClick={() => add(current)}>
               {t("places.add")} · {placeLabel(current)}
             </button>

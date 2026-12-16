@@ -36,6 +36,8 @@ const files={
 const mount=createApp({initialPrefs:{motion:"off",locale:"en"},services:{
  async weather({place}){
   state.visits.push(place.name);
+  state.last=place;
+  if (state.offline) throw Error("Failed to fetch");
   const now=new Date().toISOString();
   const current={time:now,temperature:18,kind:"clear",isDay:true,feelsLike:18,humidity:50,precipitationProbability:10,windSpeed:10,
    windGust:15,windDirection:135,pressure:1012,cloudCover:0,precipitation:0,visibility:24000,uvIndex:3,dewPoint:8};
@@ -43,14 +45,21 @@ const mount=createApp({initialPrefs:{motion:"off",locale:"en"},services:{
    hourly:[current],daily:[{date:now.slice(0,10),kind:"clear",max:21,min:9,source:"forecast",
    sunrise:null,sunset:null,precipitation:0}],climateDays:0,forecastDays:1,notes:[]};
  },
- async places(query){return query.toLowerCase().startsWith("sea")?[seattle]:[]},
+ async places(query){
+   if(query==="Slow")await new Promise(resolve=>state.release=resolve);
+   if(query==="Portland")return ["Oregon","Maine"].map((admin1,i)=>({name:"Portland",admin1,
+       id:"port"+i,countryCode:"US",lat:45-i,lon:-120+i}));
+   return query.toLowerCase().startsWith("sea")?[seattle]:[]},
  async history(){return []},
 }});
 window.start=(kind="owner")=>{
  state.life?.abort();
  state.instance?.dispose();
  const life=state.life=new AbortController(),owner=kind==="owner"?"fixture-owner":null;
- const host={w:{},signal:life.signal,commands:{register(spec,callback){
+ const host={w:{recordContext:{assistantForecast:kind==="assistant"}},signal:life.signal,setTitle:value=>state.title=value,location:{
+   watch(fix,error,{signal}){window.geo={fix,error,signal};}
+ },commands:{register(spec,callback){
+   if(spec.id==="forecast"){window.forecast=callback;return ()=>{delete window.forecast};}
    if(spec.id!=="list-weather-places")throw Error("Unexpected command");
    window.listPlaces=callback;return ()=>{delete window.listPlaces};
  }},storage:{
@@ -106,7 +115,7 @@ def run(browser, adapter, width, capture, renderer):
         expect(page.get_by_role("dialog")).to_have_count(0)
 
     def current(city):
-        expect(page.locator(".place-pill .place-name")).to_have_text(city)
+        expect(page.locator(".place-pill .place-name")).to_have_text({"Seattle":"Seattle, WA","Atlanta":"Atlanta, GA","Sacramento":"Sacramento, CA"}.get(city, city))
         page.locator(".hero").wait_for()
 
     page.route("**/*", route)

@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PrefsProvider, usePrefs } from "@/lib/client/prefs";
-import { useWeather } from "@/lib/client/use-weather";
+import { descriptor, forecast, regionLabel } from "@/lib/client/forecast-command";
+import { previews, useWeather } from "@/lib/client/use-weather";
 import { useAppRuntime } from "@/lib/client/runtime";
 import { REPO_URL } from "@/lib/config";
 import { errorMessage, type MessageKey } from "@/lib/i18n";
@@ -25,8 +26,8 @@ const TABS: TabId[] = ["today", "week", "month"];
 
 function Shell() {
   const runtime = useAppRuntime();
-  const { prefs, ready, iconPack, t, update, setPlace } = usePrefs();
-  const { data, error, loading, refreshing, fetchedAt, refresh } = useWeather(prefs, ready);
+  const { prefs, ready, awaitingPlace, iconPack, t, update, setPlace, stopFollowing } = usePrefs();
+  const { data, error, loading, refreshing, fetchedAt, refresh } = useWeather(prefs, ready && !awaitingPlace);
   const [tab, setTab] = useState<TabId>("today");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [placeOpen, setPlaceOpen] = useState(false);
@@ -73,23 +74,26 @@ function Shell() {
   }, [runtime]);
 
   useEffect(() => {
+    if (runtime.embedded) {
+      runtime.onTitle?.(awaitingPlace ? "" : regionLabel(prefs.place));
+      return;
+    }
     if (!data) return;
     const time = formatTime(data.fetchedAt, data.timezone, prefs.locale);
     const title = `${formatTemp(data.current.temperature, prefs.temperature, prefs.locale, {
       withUnit: false,
     })} ${placeLabel(data.place)} · Pohoda`;
-    if (runtime.embedded) {
-      runtime.onTitle?.(title);
-      return;
-    }
     document.title = title;
     document
       .querySelector('meta[name="description"]')
       ?.setAttribute("content", `${t("app.description")} ${time}`);
-  }, [data, prefs.locale, prefs.temperature, t, runtime]);
+  }, [data, awaitingPlace, prefs.place, prefs.locale, prefs.temperature, t, runtime]);
 
   useEffect(() => {
-    if (!error) return;
+    if (!error) {
+      setToast(previous => previous?.tone === "error" ? null : previous);
+      return;
+    }
     setToast({ message, tone: "error" });
   }, [error, message]);
 
@@ -100,6 +104,41 @@ function Shell() {
     },
     [setPlace],
   );
+
+  // Desktop checks the handler identity again after execution. Keep the
+  // registration stable while reading the latest committed user selection.
+  const commandState = useRef({prefs, placeOpen, settingsOpen, placesOpen});
+  useLayoutEffect(() => {
+    commandState.current = {prefs, placeOpen, settingsOpen, placesOpen};
+  }, [prefs, placeOpen, settingsOpen, placesOpen]);
+  useEffect(() => {
+    if (!ready || !runtime.commands || !runtime.signal || !runtime.themeRoot) return;
+    let pending: AbortController | undefined;
+    const root = runtime.themeRoot;
+    const takeover = () => pending?.abort();
+    const unregister = runtime.commands.register(descriptor, async (args, context) => {
+      const {prefs, placeOpen, settingsOpen, placesOpen} = commandState.current;
+      if (pending || placeOpen || settingsOpen || placesOpen || root.querySelector('[role="dialog"]')) {
+        return {error:"Finish the current Weather action first."};
+      }
+      pending = new AbortController();
+      const signal = AbortSignal.any([pending.signal, runtime.signal!, ...(context?.signal ? [context.signal] : [])]);
+      for (const type of ["pointerdown","input","keydown","wheel"]) {
+        root.addEventListener(type, takeover, {capture:true, signal:pending.signal});
+      }
+      try {
+        return await forecast(args, prefs, runtime.services, signal, (place,data) => {
+          previews.set(place, data);
+          onSelectPlace(place);
+          setTab("today");
+        });
+      } finally {
+        pending.abort();
+        pending = undefined;
+      }
+    });
+    return () => {takeover(); unregister();};
+  }, [ready, runtime, onSelectPlace]);
 
   const sceneKind = data?.current.kind ?? "unknown";
   const sceneDay = data?.current.isDay ?? null;
@@ -136,8 +175,8 @@ function Shell() {
               className="place-pill"
               ref={placeToggle}
               aria-haspopup="menu"
-              aria-description={placeLabel(data?.place ?? prefs.place)}
-              title={placeLabel(data?.place ?? prefs.place)}
+              aria-description={awaitingPlace ? t("place.title") : regionLabel(prefs.place)}
+              title={awaitingPlace ? t("place.title") : regionLabel(prefs.place)}
               onKeyDown={event => {
                 if (event.key === "ArrowDown") {
                   event.preventDefault();
@@ -153,7 +192,7 @@ function Shell() {
                 <path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z" />
                 <circle cx="12" cy="10" r="2.6" />
               </svg>
-              <span className="place-name">{data?.place.name ?? prefs.place.name}</span>
+              <span className="place-name">{awaitingPlace ? t("place.title") : [prefs.place.name, prefs.place.admin1].filter(Boolean).join(", ")}</span>
               <svg className="pill-caret" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="m6 9 6 6 6-6" />
               </svg>
@@ -302,7 +341,13 @@ function Shell() {
             </section>
           ) : null}
 
-          {loading && !data ? (
+          {prefs.place.id === "device" && (
+            <button className="btn btn-ghost" type="button" onClick={stopFollowing}>Stop using device location</button>
+          )}
+          {awaitingPlace && ready && (
+            <button className="btn btn-primary" type="button" onClick={() => setPlaceOpen(true)}>{t("place.title")}</button>
+          )}
+          {!awaitingPlace && loading && !data ? (
             <div className="skeleton" aria-busy="true" aria-label={t("common.loading")}>
               <div className="sk-hero">
                 <span className="sk-line w40" />
