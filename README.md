@@ -1,5 +1,7 @@
 > **WebOS adaptation:** import `mount` from `app.mjs`. Prebuilt native module, lifecycle, API integration, and standalone demo instructions are in [WEBOS.md](WEBOS.md).
 
+[Weather with browser QCodex 0.179](docs/browser-qcodex-179.md) explains city choices, units, Weather Maps and what was tested.
+
 ## Personal places in WebOS
 
 In **Weather**, choose **Manage places** to search, add, reorder or hide cities. Choose **Default** and **Save to account** to change where both apps start. **Cancel** discards the draft. In **Weather Maps**, open **Saved places** and choose **Set as Home** to change the same default. Visiting a city leaves Home unchanged. Reopen the other app to load changes.
