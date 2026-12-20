@@ -10,7 +10,7 @@ import { errorMessage, type MessageKey } from "@/lib/i18n";
 import { placeLabel } from "@/lib/places";
 import { formatTemp } from "@/lib/format";
 import { formatFullDate, formatTime } from "@/lib/time";
-import type { TabId } from "@/lib/types";
+import type { Place, TabId } from "@/lib/types";
 import { PROVIDER_MAP } from "@/lib/weather/providers";
 import { OfficialAlerts } from "./WeatherAlert";
 import { SavedPlaces } from "./ManagePlaces";
@@ -108,14 +108,21 @@ function Shell() {
   // Desktop checks the handler identity again after execution. Keep the
   // registration stable while reading the latest committed user selection.
   const commandState = useRef({prefs, placeOpen, settingsOpen, placesOpen});
+  const offered = useRef(new Map<string, Place>());
   useLayoutEffect(() => {
+    offered.current.clear();
     commandState.current = {prefs, placeOpen, settingsOpen, placesOpen};
   }, [prefs, placeOpen, settingsOpen, placesOpen]);
   useEffect(() => {
     if (!ready || !runtime.commands || !runtime.signal || !runtime.themeRoot) return;
     let pending: AbortController | undefined;
     const root = runtime.themeRoot;
-    const takeover = () => pending?.abort();
+    const choices = offered.current;
+    const lifetime = new AbortController();
+    const takeover = () => { choices.clear(); pending?.abort(); };
+    for (const type of ["pointerdown","input","keydown","wheel"]) {
+      root.addEventListener(type, takeover, {capture:true, signal:lifetime.signal});
+    }
     const unregister = runtime.commands.register(descriptor, async (args, context) => {
       const {prefs, placeOpen, settingsOpen, placesOpen} = commandState.current;
       if (pending || placeOpen || settingsOpen || placesOpen || root.querySelector('[role="dialog"]')) {
@@ -123,21 +130,18 @@ function Shell() {
       }
       pending = new AbortController();
       const signal = AbortSignal.any([pending.signal, runtime.signal!, ...(context?.signal ? [context.signal] : [])]);
-      for (const type of ["pointerdown","input","keydown","wheel"]) {
-        root.addEventListener(type, takeover, {capture:true, signal:pending.signal});
-      }
       try {
         return await forecast(args, prefs, runtime.services, signal, (place,data) => {
           previews.set(place, data);
           onSelectPlace(place);
           setTab("today");
-        });
+        }, choices);
       } finally {
         pending.abort();
         pending = undefined;
       }
     });
-    return () => {takeover(); unregister();};
+    return () => {takeover(); lifetime.abort(); unregister();};
   }, [ready, runtime, onSelectPlace]);
 
   const sceneKind = data?.current.kind ?? "unknown";

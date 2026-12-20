@@ -24,6 +24,9 @@ describe("weather service boundary", () => {
       "/shared/weather/places/reverse", "/shared/weather/history",
     ]);
     expect(new URL(calls[1], "https://example.test").searchParams.get("q")).toBe("New York");
+    expect(new URL(calls[1], "https://example.test").searchParams.get("count")).toBe("8");
+    await service.places("Victoria", "en", abort.signal, 15);
+    expect(new URL(calls[4], "https://example.test").searchParams.get("count")).toBe("15");
   });
 
   it("distinguishes an absent backend from a provider error", async () => {

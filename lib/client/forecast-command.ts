@@ -16,11 +16,14 @@ export function regionLabel(place: Place) {
 }
 
 // Match the labels returned by the shared Weather Places account adapter.
-function labels(places: Place[], saved: boolean) {
+function options(places: Place[], saved: boolean) {
   const names = places.map(p => saved && places.filter(q => fold(p.name) === fold(q.name)).length === 1
     ? p.name : regionLabel(p));
-  return names.map((name, i) => names.indexOf(name) === names.lastIndexOf(name)
-    ? name : name + " (" + names.slice(0, i + 1).filter(n => n === name).length + ")");
+  return names.map((name, i) => ({
+    place: places[i],
+    label: names.indexOf(name) === names.lastIndexOf(name)
+      ? name : name + " (" + names.slice(0, i + 1).filter(n => n === name).length + ")",
+  }));
 }
 
 // GeoNames returns US postal codes, while saved places may use full state names.
@@ -50,16 +53,21 @@ function regions(place: Place) {
   return aliases;
 }
 
-function match(query: string, places: Place[], saved: boolean): Place | {choices:string[]} | null {
-  const names = labels(places, saved);
-  const index = names.findIndex(label => fold(label) === fold(query));
-  if (index >= 0 && (query.includes(",") || / \(\d+\)$/.test(query))) return places[index];
+function match(query: string, places: Place[], saved: boolean) {
+  const choices = options(places, saved);
+  if (query.includes(",") || / \(\d+\)$/.test(query)) {
+    // Accents can distinguish different towns in the same region. Resolve a
+    // full label first, and never pick the first of several folded matches.
+    const exact = choices.filter(item => item.label === query);
+    if (exact.length) return exact.length === 1 ? exact[0].place : exact;
+    const equivalent = choices.filter(item => fold(item.label) === fold(query));
+    if (equivalent.length) return equivalent.length === 1 ? equivalent[0].place : equivalent;
+  }
   const [city, ...parts] = query.split(",").map(fold);
-  const matches = places.map((place, i) => ({place, i})).filter(({place}) =>
+  const matches = choices.filter(({place}) =>
     fold(place.name) === city && parts.every(part => part && regions(place).includes(part)));
   if (!matches.length) return null;
-  if (matches.length === 1) return matches[0].place;
-  return {choices: matches.map(({i}) => names[i]).slice(0, 15)};
+  return matches.length === 1 ? matches[0].place : matches;
 }
 
 export const descriptor = {
@@ -70,17 +78,28 @@ export const descriptor = {
 };
 
 export async function forecast(args: unknown, prefs: Prefs, services: WeatherServices, signal: AbortSignal,
-    display: (place: Place, data: WeatherSnapshot) => void) {
-  if (!args || typeof args !== "object" || !("city" in args) || typeof args.city !== "string" ||
-      Object.keys(args).length !== 1 || args.city.length > 120 || !/\p{L}/u.test(args.city) ||
-      /[\u0000-\u001f]/.test(args.city) || args.city.trim().length < 2) return missing;
+    display: (place: Place, data: WeatherSnapshot) => void, offered?: Map<string, Place>) {
+  // A selection belongs to one Weather window and the very next command.
+  // Neither the ID nor any other place data is part of the public choices.
+  const input = args && typeof args === "object" && "city" in args && Object.keys(args).length === 1
+    ? args.city : null;
+  const city = typeof input === "string" ? input.trim() : "";
+  const chosen = offered?.get(city);
+  offered?.clear();
+  if (typeof input !== "string" || input.length > 120 || !/\p{L}/u.test(input) ||
+      /[\u0000-\u001f]/.test(input) || city.length < 2) return missing;
   try {
     if (signal.aborted) return cancelled;
-    let city = args.city.trim();
     const fields = city.split(",").map(value => value.trim());
     if (fields[0].length < 2 || fields.some(value => !value)) return missing;
     const saved = prefs.places.filter(p => p.id !== "device");
-    let place = match(city, saved, true);
+    let place = chosen ?? match(city, saved, true);
+    // A single saved spelling can hide another town whose full public
+    // label differs only by accents. Check the index for that spelling.
+    if (!chosen && place && !Array.isArray(place) && fields.length >= 3 &&
+        fields[0].normalize().toLowerCase() !== place.name.split(",")[0].trim().normalize().toLowerCase()) {
+      place = null;
+    }
     if (!place) {
       // Filter explicit US states before the service's eight-result limit.
       // A city-only page can omit one or both of two identically named towns.
@@ -88,7 +107,11 @@ export async function forecast(args: unknown, prefs: Prefs, services: WeatherSer
       const state = fields.length === 2 || numbered || (fields.length === 3 && usa.includes(fold(fields[2])))
         ? states.find(pair => pair.includes(fold(fields[1]))) : undefined;
       const query = state ? fields[0] + ", " + state[0].toUpperCase() : fields[0];
-      let results = await services.places(query, prefs.locale, signal);
+      // A full international label may be just beyond the default page.
+      // Country codes such as SC cannot safely be sent as a US state.
+      let results = !state && fields.length >= 3
+        ? await services.places(query, prefs.locale, signal, 15)
+        : await services.places(query, prefs.locale, signal);
       if (signal.aborted) return cancelled;
       place = match(state && !numbered ? query + ", US" : city, results, false);
       if (!place && state && (!numbered || !results.length)) {
@@ -112,10 +135,17 @@ export async function forecast(args: unknown, prefs: Prefs, services: WeatherSer
           place = match(base + ", " + suffix + (suffix.length === 2 ? ", US" : ""), results, false);
         }
       }
-      if (!place && results.length) return {choices: labels(results,false).slice(0,15)};
+      if (!place && results.length) place = options(results, false);
     }
     if (!place) return missing;
-    if ("choices" in place) return place;
+    if (Array.isArray(place)) {
+      const choices = place.slice(0, 15);
+      for (const item of choices) {
+        if (place.filter(other => other.label === item.label).length === 1)
+          offered?.set(item.label, {...item.place});
+      }
+      return {choices: choices.map(item => item.label)};
+    }
     // Use the same Weather service as a manual visit. The response stays in this window.
     const selected = {...place};
     const data = await services.weather({...prefs, place: selected}, signal);

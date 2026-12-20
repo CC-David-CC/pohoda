@@ -10,7 +10,7 @@ import { FORECAST_DAYS } from "@/lib/config";
 /** The UI consumes normalized data; provider selection and caching belong to its host. */
 export interface WeatherServices {
   weather(prefs: Prefs, signal: AbortSignal): Promise<WeatherSnapshot>;
-  places(query: string, locale: string, signal: AbortSignal): Promise<Place[]>;
+  places(query: string, locale: string, signal: AbortSignal, count?: 8 | 15): Promise<Place[]>;
   reverse(lat: number, lon: number, locale: string, signal: AbortSignal): Promise<Place | null>;
   history(lat: number, lon: number, date: string, signal: AbortSignal): Promise<HistoryYear[]>;
 }
@@ -54,9 +54,9 @@ export function createHttpServices(apiBase = "/api"): WeatherServices {
       }
       return json<WeatherSnapshot>("weather", params, signal);
     },
-    async places(query, locale, signal) {
+    async places(query, locale, signal, count = 8) {
       const payload = await json<{ results?: Place[] }>("places", new URLSearchParams({
-        q: query, lang: locale, count: "8",
+        q: query, lang: locale, count: String(count),
       }), signal);
       return payload.results ?? [];
     },

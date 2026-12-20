@@ -189,3 +189,111 @@ it("reopens only the exact duplicate label on a filtered page",async ()=>{
   expect(weather).toHaveBeenCalledTimes(1);
   expect(display).toHaveBeenCalledExactlyOnceWith(twin,expect.anything());
 });
+
+const accentPair = [
+  {name:"José Bonifácio", admin1:"27", countryCode:"BR", id:"geonames:3459667", lat:1, lon:2},
+  {name:"Jose Bonifacio", admin1:"27", countryCode:"BR", id:"geonames:11962391", lat:3, lon:4},
+];
+const accentLabels = accentPair.map(p => p.name + ", 27, BR");
+
+it.each([0, 1])("selects exact label %i regardless of accent-folded ordering", async i => {
+  for (const page of [accentPair, [...accentPair].reverse()]) {
+    const {run,weather,display,signal} = lookupWith([page]);
+    expect(await run(accentLabels[i])).toMatchObject({place:accentLabels[i]});
+    expect(weather).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({place:accentPair[i]}),signal);
+    expect(display).toHaveBeenCalledExactlyOnceWith(accentPair[i],expect.anything());
+  }
+});
+
+it.each(["Jose Bonifacio", "José Bonifacio, 27, BR", "Jose Bonifácio, 27, BR",
+  "Jose Bonifacio, 28, BR", "Jose Bonifac, 27, BR", "Jose Bonifacio, 27, BR (2)"])(
+  "asks instead of taking a nearby or ambiguous result for %s", async name => {
+    const {run,weather,display} = lookupWith([accentPair]);
+    expect(await run(name)).toEqual({choices:accentLabels});
+    expect(weather).not.toHaveBeenCalled();
+    expect(display).not.toHaveBeenCalled();
+  });
+
+it("keeps a unique folded match but never prefers the first of two saved choices", async () => {
+  const {run,display} = lookupWith([[accentPair[0]]]);
+  expect(await run("jose bonifacio, 27, BR")).toMatchObject({place:accentLabels[0]});
+  expect(display).toHaveBeenCalledExactlyOnceWith(accentPair[0],expect.anything());
+  const saved = {places:accentPair,locale:"en"} as unknown as Prefs;
+  const places = vi.fn(), weather = vi.fn(async () => ({current:{},daily:[],hourly:[]}));
+  const command = (city:string) => forecast({city}, saved, {places,weather} as unknown as WeatherServices,
+    new AbortController().signal, vi.fn());
+  expect(await command("José Bonifacio, 27, BR")).toEqual({choices:accentLabels});
+  expect(await command(accentLabels[1])).toMatchObject({place:accentLabels[1]});
+  expect(weather).toHaveBeenCalledTimes(1);
+  expect(places).not.toHaveBeenCalled();
+});
+
+it.each([["Richmond","TAS","NZ"],["Victoria","26","SC"]])(
+  "finds a fully qualified ninth %s in a single lookup", async (name,admin1,countryCode) => {
+    const city={...usCity(name,admin1),countryCode};
+    const places=vi.fn(async (_q:string, _locale:string, _signal:AbortSignal, count=8) =>
+      [...firstPage(name),city].slice(0,count));
+    const weather=vi.fn(async () => ({current:{},daily:[],hourly:[]}));
+    const display=vi.fn(), controller=new AbortController();
+    const label = [name,admin1,countryCode].join(", ");
+    const result=await forecast({city:label}, {places:[],locale:"en"} as unknown as Prefs,
+      {places,weather} as unknown as WeatherServices,controller.signal,display);
+    expect(result).toMatchObject({place:label});
+    expect(places).toHaveBeenCalledExactlyOnceWith(name,"en",controller.signal,15);
+    expect(display).toHaveBeenCalledExactlyOnceWith(city,expect.anything());
+  });
+
+it("uses the offered ID once even if the lookup order changes", async () => {
+  const town=usCity("Springfield","PA");
+  const twin={...town,id:"second",lat:5};
+  const places=vi.fn().mockResolvedValueOnce([town,twin]).mockResolvedValueOnce([twin,town]);
+  const weather=vi.fn(async () => ({current:{},daily:[],hourly:[]}));
+  const display=vi.fn(), signal=new AbortController().signal;
+  const offered=new Map();
+  const select=(city:string)=>forecast({city},{places:[],locale:"en"} as unknown as Prefs,
+    {weather,places} as unknown as WeatherServices,signal,display,offered);
+  const label="Springfield, PA, US (2)";
+  expect(await select("Springfield, PA")).toEqual({choices:["Springfield, PA, US (1)",label]});
+  expect(weather).not.toHaveBeenCalled();
+  expect(await select(label)).toMatchObject({place:"Springfield, PA, US"});
+  expect(places).toHaveBeenCalledTimes(1);
+  expect(display).toHaveBeenCalledExactlyOnceWith(twin,expect.anything());
+  expect(offered.size).toBe(0);
+  expect(await select(label)).toMatchObject({place:"Springfield, PA, US"});
+  expect(places).toHaveBeenCalledTimes(2);
+  expect(display).toHaveBeenLastCalledWith(town,expect.anything());
+});
+
+it("does not reuse a choice across windows, cancellation or invalid requests", async () => {
+  const places=vi.fn(async () => accentPair);
+  const weather=vi.fn(async () => ({current:{},daily:[],hourly:[]}));
+  const offered=new Map(), other=new Map(), display=vi.fn();
+  const select=(args:unknown,choices=offered,signal=new AbortController().signal)=>
+    forecast(args,{places:[],locale:"en"} as unknown as Prefs,
+      {weather,places} as unknown as WeatherServices,signal,display,choices);
+  const query={city:"Jose Bonifacio"};
+  expect(await select(query)).toEqual({choices:accentLabels});
+  expect(await select({city:accentLabels[0]},other)).toMatchObject({place:accentLabels[0]});
+  expect(places).toHaveBeenCalledTimes(2);
+  expect(await select({city:accentLabels[1]},offered,AbortSignal.abort())).toEqual({error:"Weather request cancelled."});
+  expect(offered.size).toBe(0);
+  expect(await select(query)).toEqual({choices:accentLabels});
+  expect(await select({city:accentLabels[1],id:accentPair[0].id})).toHaveProperty("error");
+  expect(offered.size).toBe(0);
+  expect(weather).toHaveBeenCalledTimes(1);
+  expect(display).toHaveBeenCalledTimes(1);
+});
+
+it("does not let a saved accent variant hide an exact public label", async () => {
+  const places=vi.fn(async () => accentPair);
+  const weather=vi.fn(async () => ({current:{},daily:[],hourly:[]}));
+  const display=vi.fn();
+  const prefs={places:[accentPair[0]],locale:"en"} as unknown as Prefs;
+  const select=(city:string)=>forecast({city},prefs,{weather,places} as unknown as WeatherServices,
+    new AbortController().signal,display);
+  expect(await select(accentLabels[0])).toMatchObject({place:accentLabels[0]});
+  expect(places).not.toHaveBeenCalled();
+  expect(await select(accentLabels[1])).toMatchObject({place:accentLabels[1]});
+  expect(display).toHaveBeenLastCalledWith(accentPair[1],expect.anything());
+  expect(places).toHaveBeenCalledTimes(1);
+});
