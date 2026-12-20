@@ -135,7 +135,7 @@ function Shell() {
           previews.set(place, data);
           onSelectPlace(place);
           setTab("today");
-        }, choices);
+        }, choices, runtime.commandCurrent);
       } finally {
         pending.abort();
         pending = undefined;

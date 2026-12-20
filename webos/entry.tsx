@@ -12,6 +12,7 @@ export { createHttpServices } from "../lib/client/runtime";
 interface DesktopHost {
   w: {recordContext?: {assistantForecast?: boolean}};
   commands?: AppRuntime["commands"];
+  documentOperations?: { readonly state: { readonly disposed: boolean } };
   location?: AppRuntime["location"];
   setTitle?: (value: string) => void;
   signal: AbortSignal;
@@ -86,6 +87,7 @@ export function createApp(options: AppOptions = {}) {
 
     const lifetime = new AbortController();
     const owner = desktop?.storage?.signedInSubject?.();
+    const operations = desktop?.documentOperations;
     const preferenceKey = options.storageKey === undefined ? "pohoda.webos.prefs.v1" : options.storageKey;
     const runtime: AppRuntime = {
       embedded: true, themeRoot, scrollElement, portalRoot, services,
@@ -94,6 +96,8 @@ export function createApp(options: AppOptions = {}) {
       initialPrefs: options.initialPrefs, signal: lifetime.signal, onTitle: options.onTitle ?? desktop?.setTitle,
       assistantForecast: desktop?.w.recordContext?.assistantForecast === true,
       commands: desktop?.commands, location: desktop?.location,
+      // The live view state checks the original session, owner and window without taking a file lock.
+      commandCurrent: operations ? () => operations.state.disposed === false : undefined,
     };
     const root = createRoot(container, { identifierPrefix: `pohoda-${++instance}-` });
     root.render(

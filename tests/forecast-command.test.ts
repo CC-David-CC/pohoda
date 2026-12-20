@@ -297,3 +297,46 @@ it("does not let a saved accent variant hide an exact public label", async () =>
   expect(display).toHaveBeenLastCalledWith(accentPair[1],expect.anything());
   expect(places).toHaveBeenCalledTimes(1);
 });
+
+it.each(["lookup", "ambiguous", "fallback", "forecast"])(
+  "drops a %s response when the mounted owner expires before an abort or render", async phase => {
+    let current = true;
+    const places = vi.fn(async () => {
+      if (phase !== "forecast") current = false;
+      return phase === "fallback" ? [] : candidates;
+    });
+    const weather = vi.fn(async () => {
+      current = false;
+      return {current:{},daily:[],hourly:[]};
+    });
+    const signal = new AbortController().signal, display = vi.fn(), offered = new Map();
+    const city = phase === "ambiguous" ? "Portland" : "Portland, Maine";
+    const reply = await forecast({city}, {places:[],locale:"en"} as unknown as Prefs,
+      {places,weather} as unknown as WeatherServices, signal, display, offered, () => current);
+    expect(signal.aborted).toBe(false);
+    expect(reply).toEqual({error:"Weather request cancelled."});
+    expect(places).toHaveBeenCalledTimes(1);
+    expect(weather).toHaveBeenCalledTimes(phase === "forecast" ? 1 : 0);
+    expect(offered.size).toBe(0);
+    expect(display).not.toHaveBeenCalled();
+  });
+
+it("clears stale offers and allows a fresh selection on a current mount", async () => {
+  const places = vi.fn(async () => candidates);
+  const weather = vi.fn(async () => ({current:{},daily:[],hourly:[]}));
+  const display = vi.fn(), offered = new Map(), signal = new AbortController().signal;
+  const ask = (city:string, current:boolean) => forecast({city}, {places:[],locale:"en"} as unknown as Prefs,
+    {places,weather} as unknown as WeatherServices, signal, display, offered, () => current);
+  const label = "Portland, ME, US";
+  expect(await ask("Portland",true)).toHaveProperty("choices");
+  expect(offered.has(label)).toBe(true);
+  expect(await ask(label,false)).toEqual({error:"Weather request cancelled."});
+  expect(offered.size).toBe(0);
+  expect(weather).not.toHaveBeenCalled();
+  expect(display).not.toHaveBeenCalled();
+  expect(await ask("Portland",true)).toHaveProperty("choices");
+  expect(await ask(label,true)).toMatchObject({place:label});
+  expect(places).toHaveBeenCalledTimes(2);
+  expect(weather).toHaveBeenCalledTimes(1);
+  expect(display).toHaveBeenCalledExactlyOnceWith(candidates[1],expect.anything());
+});

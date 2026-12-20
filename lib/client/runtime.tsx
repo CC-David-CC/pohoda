@@ -90,6 +90,7 @@ export interface AppRuntime {
   assistantForecast?: boolean;
   onTitle?: (title: string) => void;
   commands?: import("./forecast-command").ForecastCommands;
+  commandCurrent?: () => boolean;
   location?: {
     watch(fix: (position: {latitude:number;longitude:number;accuracy:number}) => void,
           error: (reason: {code?: number}) => void, options: {signal:AbortSignal}): void;

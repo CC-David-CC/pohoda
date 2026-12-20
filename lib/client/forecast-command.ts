@@ -78,7 +78,8 @@ export const descriptor = {
 };
 
 export async function forecast(args: unknown, prefs: Prefs, services: WeatherServices, signal: AbortSignal,
-    display: (place: Place, data: WeatherSnapshot) => void, offered?: Map<string, Place>) {
+    display: (place: Place, data: WeatherSnapshot) => void, offered?: Map<string, Place>,
+    isCurrent?: () => boolean) {
   // A selection belongs to one Weather window and the very next command.
   // Neither the ID nor any other place data is part of the public choices.
   const input = args && typeof args === "object" && "city" in args && Object.keys(args).length === 1
@@ -88,8 +89,13 @@ export async function forecast(args: unknown, prefs: Prefs, services: WeatherSer
   offered?.clear();
   if (typeof input !== "string" || input.length > 120 || !/\p{L}/u.test(input) ||
       /[\u0000-\u001f]/.test(input) || city.length < 2) return missing;
+  const active = () => {
+    if (signal.aborted) return false;
+    try { return isCurrent === undefined || isCurrent() === true; }
+    catch { return false; }
+  };
   try {
-    if (signal.aborted) return cancelled;
+    if (!active()) return cancelled;
     const fields = city.split(",").map(value => value.trim());
     if (fields[0].length < 2 || fields.some(value => !value)) return missing;
     const saved = prefs.places.filter(p => p.id !== "device");
@@ -109,15 +115,17 @@ export async function forecast(args: unknown, prefs: Prefs, services: WeatherSer
       const query = state ? fields[0] + ", " + state[0].toUpperCase() : fields[0];
       // A full international label may be just beyond the default page.
       // Country codes such as SC cannot safely be sent as a US state.
+      if (!active()) return cancelled;
       let results = !state && fields.length >= 3
         ? await services.places(query, prefs.locale, signal, 15)
         : await services.places(query, prefs.locale, signal);
-      if (signal.aborted) return cancelled;
+      if (!active()) return cancelled;
       place = match(state && !numbered ? query + ", US" : city, results, false);
       if (!place && state && (!numbered || !results.length)) {
         // Older indexes accept just the city. "Georgia" can also name a country.
+        if (!active()) return cancelled;
         results = await services.places(fields[0], prefs.locale, signal);
-        if (signal.aborted) return cancelled;
+        if (!active()) return cancelled;
         place = match(city, results, false);
       } else if (!place && fields.length === 1) {
         // Keep a literal name such as Lake Wisconsin ahead of a state suffix.
@@ -128,8 +136,9 @@ export async function forecast(args: unknown, prefs: Prefs, services: WeatherSer
           if (!results.length || !results.some(p => fold(p.name) === fold(base))) {
             // Older indexes may only return "Springfield Gardens" for "Springfield GA".
             const fallback = results.length ? base + ", " + suffix.toUpperCase() : base;
+            if (!active()) return cancelled;
             results = await services.places(fallback, prefs.locale, signal);
-            if (signal.aborted) return cancelled;
+            if (!active()) return cancelled;
           }
           // Never infer a foreign country from a US state abbreviation.
           place = match(base + ", " + suffix + (suffix.length === 2 ? ", US" : ""), results, false);
@@ -137,6 +146,7 @@ export async function forecast(args: unknown, prefs: Prefs, services: WeatherSer
       }
       if (!place && results.length) place = options(results, false);
     }
+    if (!active()) return cancelled;
     if (!place) return missing;
     if (Array.isArray(place)) {
       const choices = place.slice(0, 15);
@@ -148,8 +158,9 @@ export async function forecast(args: unknown, prefs: Prefs, services: WeatherSer
     }
     // Use the same Weather service as a manual visit. The response stays in this window.
     const selected = {...place};
+    if (!active()) return cancelled;
     const data = await services.weather({...prefs, place: selected}, signal);
-    if (signal.aborted) return cancelled;
+    if (!active()) return cancelled;
     const {current, provider, timezone, freshness, fetchedAt} = data;
     if (!current || !Array.isArray(data.daily) || !Array.isArray(data.hourly)) return unavailable;
     // Group by the place's calendar, including the nights the offset changes.
@@ -172,9 +183,10 @@ export async function forecast(args: unknown, prefs: Prefs, services: WeatherSer
         ({date:d.date, minC:d.min, maxC:d.max, summary:d.kind,
           precipitationProbability:probability(d.precipitationProbability)})),
     };
+    if (!active()) return cancelled;
     display(selected, data);
     return result;
   } catch {
-    return signal.aborted ? cancelled : unavailable;
+    return active() ? unavailable : cancelled;
   }
 }

@@ -65,6 +65,7 @@ window.start=(kind="owner")=>{
  }},storage:{
   signedInSubject:()=>owner,async accountFileContext(){return {owner,files,valid:()=>!life.signal.aborted}}
  }};
+ if(state.commandGuard)host.documentOperations=state.commandGuard;
  state.instance=mount(kind==="standalone"?document.body:host);
  if(kind!=="standalone"){
    const element=state.instance.element;

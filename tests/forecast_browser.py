@@ -97,6 +97,27 @@ def run(browser, adapter, width):
     assert page.evaluate("forecast({city:'Portland, ME, United States'})")["place"] == "Portland, Maine, US"
     page.locator(".hero").wait_for()
     assert page.evaluate("registered===forecast&&state.visits.length===1&&state.visits[0]==='Portland'&&state.writes===0")
+    # The mount stays alive while the host becomes stale during an awaited lookup or forecast.
+    page.evaluate("""()=>{
+      state.commandGuard={get state(){return {disposed:!!state.expired}}};
+      state.visits=[];start();
+    }""")
+    page.wait_for_function("typeof window.forecast==='function' && state.visits.length===1")
+    expect(pill).to_have_text("Paris")
+    page.wait_for_function("state.title==='Paris, France'")
+    for city in ["Seattle", "Oslo"]:
+        reply = page.evaluate("""city=>{
+          state.expired=false;
+          const pending=forecast({city});
+          state.expired=true;
+          return pending;
+        }""", city)
+        assert reply == {"error":"Weather request cancelled."}
+        expect(pill).to_have_text("Paris")
+        assert page.evaluate("state.title==='Paris, France' && !state.life.signal.aborted && state.writes===0")
+    assert page.evaluate("state.visits") == ["Paris", "Oslo"]
+    assert page.evaluate("()=>{state.expired=false;return forecast({city:'Oslo'})}")["place"] == "Oslo, Norway"
+    expect(pill).to_have_text("Oslo")
     assert not errors,errors
     page.close()
     print("PASS forecast, consent and recovery",width)
