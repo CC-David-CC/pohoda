@@ -1,4 +1,5 @@
 import type { Place, Prefs, WeatherSnapshot } from "../types";
+import { todayKey, addDays } from "../time";
 import type { WeatherServices } from "./runtime";
 
 export interface ForecastCommands {
@@ -83,18 +84,23 @@ export async function forecast(args: unknown, prefs: Prefs, services: WeatherSer
     if (!place) {
       let results = await services.places(fields[0], prefs.locale, signal);
       if (signal.aborted) return cancelled;
-      // Try a missing comma only after a literal city lookup fails ("Portland Maine").
-      if (!results.length && fields.length === 1) {
+      // A literal name wins. The service may already have parsed a final
+      // state (e.g. "Cedartown GA"). Only fetch again if it returned no rows.
+      place = match(city, results, false);
+      if (!place && fields.length === 1) {
         const suffix = stateSuffixes.find(name => fold(city).endsWith(" " + name));
         if (suffix) {
           const base = city.slice(0,-suffix.length).trim();
           if (base.length < 2) return missing;
-          city = base + ", " + suffix;
-          results = await services.places(base, prefs.locale, signal);
-          if (signal.aborted) return cancelled;
+          if (!results.length) {
+            results = await services.places(base, prefs.locale, signal);
+            if (signal.aborted) return cancelled;
+          }
+          // State codes can also be country codes. Do not silently visit a
+          // foreign namesake on the strength of a US state abbreviation.
+          place = match(base + ", " + suffix + ", US", results, false);
         }
       }
-      place = match(city, results, false);
       if (!place && results.length) return {choices: labels(results,false).slice(0,15)};
     }
     if (!place) return missing;
@@ -105,12 +111,25 @@ export async function forecast(args: unknown, prefs: Prefs, services: WeatherSer
     if (signal.aborted) return cancelled;
     const {current, provider, timezone, freshness, fetchedAt} = data;
     if (!current || !Array.isArray(data.daily) || !Array.isArray(data.hourly)) return unavailable;
+    // Group by the place's calendar, including the nights the offset changes.
+    // An old observation is not a clock. Unknown zones cannot supply local dates.
+    let today: string | null = null;
+    if (timezone) {
+      try {
+        const zone = new Intl.DateTimeFormat("en", {timeZone: timezone}).resolvedOptions().timeZone;
+        today = todayKey(zone);
+      } catch { /* Preserve the forecast without guessing a local date. */ }
+    }
+    const probability = (value: number | null) =>
+      typeof value === "number" && value >= 0 && value <= 100 ? Math.round(value) : null;
     const result = {
+      today, tomorrow: today ? addDays(today, 1) : null,
       place: regionLabel(selected), provider, timezone, issuedAt: data.forecastIssuedAt || fetchedAt,
       stale: !!freshness?.stale || Date.parse(freshness?.expiresAt || "") <= Date.now(),
       current: {time:current.time, temperatureC:current.temperature, summary:current.kind},
       daily: data.daily.filter(d => d.source === "forecast").slice(0,7).map(d =>
-        ({date:d.date, minC:d.min, maxC:d.max, summary:d.kind})),
+        ({date:d.date, minC:d.min, maxC:d.max, summary:d.kind,
+          precipitationProbability:probability(d.precipitationProbability)})),
     };
     display(selected, data);
     return result;
