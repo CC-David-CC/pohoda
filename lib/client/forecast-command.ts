@@ -82,23 +82,34 @@ export async function forecast(args: unknown, prefs: Prefs, services: WeatherSer
     const saved = prefs.places.filter(p => p.id !== "device");
     let place = match(city, saved, true);
     if (!place) {
-      let results = await services.places(fields[0], prefs.locale, signal);
+      // Filter explicit US states before the service's eight-result limit.
+      // A city-only page can omit one or both of two identically named towns.
+      const numbered = fields.length === 3 && /^US \([1-9]\d{0,2}\)$/i.test(fields[2]);
+      const state = fields.length === 2 || numbered || (fields.length === 3 && usa.includes(fold(fields[2])))
+        ? states.find(pair => pair.includes(fold(fields[1]))) : undefined;
+      const query = state ? fields[0] + ", " + state[0].toUpperCase() : fields[0];
+      let results = await services.places(query, prefs.locale, signal);
       if (signal.aborted) return cancelled;
-      // A literal name wins. The service may already have parsed a final
-      // state (e.g. "Cedartown GA"). Only fetch again if it returned no rows.
-      place = match(city, results, false);
-      if (!place && fields.length === 1) {
+      place = match(state && !numbered ? query + ", US" : city, results, false);
+      if (!place && state && (!numbered || !results.length)) {
+        // Older indexes accept just the city. "Georgia" can also name a country.
+        results = await services.places(fields[0], prefs.locale, signal);
+        if (signal.aborted) return cancelled;
+        place = match(city, results, false);
+      } else if (!place && fields.length === 1) {
+        // Keep a literal name such as Lake Wisconsin ahead of a state suffix.
         const suffix = stateSuffixes.find(name => fold(city).endsWith(" " + name));
         if (suffix) {
           const base = city.slice(0,-suffix.length).trim();
           if (base.length < 2) return missing;
-          if (!results.length) {
-            results = await services.places(base, prefs.locale, signal);
+          if (!results.length || !results.some(p => fold(p.name) === fold(base))) {
+            // Older indexes may only return "Springfield Gardens" for "Springfield GA".
+            const fallback = results.length ? base + ", " + suffix.toUpperCase() : base;
+            results = await services.places(fallback, prefs.locale, signal);
             if (signal.aborted) return cancelled;
           }
-          // State codes can also be country codes. Do not silently visit a
-          // foreign namesake on the strength of a US state abbreviation.
-          place = match(base + ", " + suffix + ", US", results, false);
+          // Never infer a foreign country from a US state abbreviation.
+          place = match(base + ", " + suffix + (suffix.length === 2 ? ", US" : ""), results, false);
         }
       }
       if (!place && results.length) return {choices: labels(results,false).slice(0,15)};
